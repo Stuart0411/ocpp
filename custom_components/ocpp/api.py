@@ -184,8 +184,10 @@ START_TRANSACTION_SERVICE_DATA_SCHEMA = vol.Schema(
 CHRGR_SERVICE_DATA_SCHEMA = vol.Schema(
     {
         vol.Optional("devid"): cv.string,
-        vol.Optional("limit_amps"): cv.positive_float,
-        vol.Optional("limit_watts"): cv.positive_int,
+        # Negative values discharge the vehicle; the charger's
+        # bidirectional_charging option decides whether they are accepted.
+        vol.Optional("limit_amps"): vol.Coerce(float),
+        vol.Optional("limit_watts"): vol.Coerce(int),
         vol.Optional("conn_id"): cv.positive_int,
         # Keep a mapping returned by Home Assistant's template engine as a
         # mapping. cv.string deliberately unwraps ResultWrapper dictionaries

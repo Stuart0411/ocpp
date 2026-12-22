@@ -753,6 +753,7 @@ class ChargePoint(cp):
         stays on the charger until it is replaced; nothing is cleared.
         """
         conn = int(connector_id)
+        self.check_discharge_allowed(limit_amps)
         prepared = await self.prepare_session_limit(conn, float(limit_amps))
         # Preparation waits for the charger's inventory, which is what
         # settles the target on 2.0.1, so it is checked after it.
@@ -793,6 +794,7 @@ class ChargePoint(cp):
         discards a TxProfile when its transaction ends.
         """
         conn = int(connector_id)
+        self.check_discharge_allowed(limit_amps)
         transaction_id = self.session_transaction_id(conn)
         if transaction_id is None:
             raise HomeAssistantError(
@@ -1521,6 +1523,21 @@ class ChargePoint(cp):
                         count += 1
                 best = max(best, count)
         return best or _DEFAULT_PHASES
+
+    @property
+    def bidirectional_charging(self) -> bool:
+        """Whether the user declared this charger bidirectional (V2X capable)."""
+        return bool(getattr(self.settings, "bidirectional_charging", False))
+
+    def check_discharge_allowed(self, *limits: float | None) -> None:
+        """Refuse a negative (discharge) limit unless bidirectional charging is on."""
+        if self.bidirectional_charging:
+            return
+        if any(limit is not None and float(limit) < 0 for limit in limits):
+            raise HomeAssistantError(
+                "A negative limit discharges the vehicle. Enable 'Charger supports "
+                "bidirectional charging (V2X)' in this charger's options to use it"
+            )
 
     def _amps_to_watts(self, amps: float, conn_id: int) -> float:
         """Convert current to power with the shared electrical assumptions."""

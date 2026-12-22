@@ -64,6 +64,9 @@ from .const import (
 
 _LOGGER: logging.Logger = logging.getLogger(__package__)
 
+# Profile left on the charger by a negative (discharge) limit.
+_V2X_PROFILE_ID = 1001
+
 # Inventory normally settles within a few seconds. Leave enough room for a
 # burst of events from every connector of a large station, without retaining
 # up to a gigabyte of one-megabyte websocket frames from a misbehaving peer
@@ -933,9 +936,7 @@ class ChargePoint(cp):
         schedule = {
             "id": 1,
             "charging_rate_unit": prepared["unit"],
-            "charging_schedule_period": [
-                {"start_period": 0, "limit": prepared["value"]}
-            ],
+            "charging_schedule_period": [self._schedule_period(prepared["value"])],
         }
         profile = {
             "id": int(profile_id),
@@ -966,9 +967,7 @@ class ChargePoint(cp):
         schedule = {
             "id": 1,
             "charging_rate_unit": prepared["unit"],
-            "charging_schedule_period": [
-                {"start_period": 0, "limit": prepared["value"]}
-            ],
+            "charging_schedule_period": [self._schedule_period(prepared["value"])],
         }
         profile = {
             "id": int(profile_id),
@@ -1039,6 +1038,8 @@ class ChargePoint(cp):
                 )
             return True
 
+        self.check_discharge_allowed(limit_amps, limit_watts)
+
         # Removing the limit is a successful outcome too: a request at or above
         # the maximum means "no restriction", not a failure to apply one. The
         # amp threshold is the configured maximum because that is what bounds
@@ -1048,12 +1049,12 @@ class ChargePoint(cp):
         # completes it must not delay the clear for the whole response timeout.
         if limit_watts is not None:
             if float(limit_watts) >= 22000:
-                return await self.clear_profile()
+                return await self._clear_all_limits()
         elif limit_amps is not None:
             if float(limit_amps) >= float(self.settings.max_current):
-                return await self.clear_profile()
+                return await self._clear_all_limits()
         else:
-            return await self.clear_profile()
+            return await self._clear_all_limits()
 
         # A boot discards the cached report and an established connection does
         # not run post_connect again, so refresh on use: otherwise a W-only
@@ -1096,7 +1097,7 @@ class ChargePoint(cp):
         schedule: dict = {
             "id": 1,
             "charging_rate_unit": unit_value,
-            "charging_schedule_period": [{"start_period": 0, "limit": period_limit}],
+            "charging_schedule_period": [self._schedule_period(period_limit)],
         }
         if self.settings.charge_point_max_profile_absolute:
             charging_profile_kind = ChargingProfileKindEnumType.absolute.value
@@ -1115,8 +1116,28 @@ class ChargePoint(cp):
         # ChargingStationMaxProfile describes the whole station and OCPP 2.0.1
         # requires it on evseId 0, so conn_id has no meaning for it. 1.6 sends
         # its ChargePointMaxProfile on connector 0 for the same reason.
+        discharging = period_limit < 0
+        if discharging and self._ocpp_version == "2.1":
+            # A 2.1 station max profile only constrains; a V2X setpoint is
+            # sent as a default profile for every EVSE.
+            charging_profile["id"] = _V2X_PROFILE_ID
+            charging_profile["charging_profile_purpose"] = (
+                ChargingProfilePurposeEnumType.tx_default_profile.value
+            )
         req: call.SetChargingProfile = call.SetChargingProfile(0, charging_profile)
         resp: call_result.SetChargingProfile = await self.call(req)
+        if (
+            resp.status != ChargingProfileStatusEnumType.accepted
+            and discharging
+            and self._ocpp_version != "2.1"
+        ):
+            # As on 1.6: some V2X chargers refuse a negative station ceiling
+            # but take the same schedule as a default profile.
+            charging_profile["id"] = _V2X_PROFILE_ID
+            charging_profile["charging_profile_purpose"] = (
+                ChargingProfilePurposeEnumType.tx_default_profile.value
+            )
+            resp = await self.call(call.SetChargingProfile(0, charging_profile))
         if resp.status != ChargingProfileStatusEnumType.accepted:
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
@@ -1125,7 +1146,42 @@ class ChargePoint(cp):
                     "message": f"{str(resp.status)}: {str(resp.status_info)}"
                 },
             )
+        if self.bidirectional_charging and not discharging:
+            await self._clear_v2x_profile()
         return True
+
+    def _schedule_period(self, value: float) -> dict:
+        """Build one schedule period; a negative value asks the charger to discharge.
+
+        2.1 has V2X fields for it: CentralSetpoint with a negative setpoint,
+        bounded by dischargeLimit. 2.0.1 has none, so the value is sent as a
+        negative limit, as on 1.6.
+        """
+        if value >= 0 or self._ocpp_version != "2.1":
+            return {"start_period": 0, "limit": value}
+        return {
+            "start_period": 0,
+            "operation_mode": "CentralSetpoint",
+            "setpoint": value,
+            "discharge_limit": value,
+            "limit": 0,
+        }
+
+    async def _clear_v2x_profile(self) -> None:
+        """Drop the discharge profile a negative limit left, best effort."""
+        try:
+            await self.call(
+                call.ClearChargingProfile(charging_profile_id=_V2X_PROFILE_ID)
+            )
+        except Exception as ex:
+            _LOGGER.debug("%s: clearing the discharge profile failed: %s", self.id, ex)
+
+    async def _clear_all_limits(self) -> bool:
+        """Remove the station limit and any discharge profile."""
+        cleared = await self.clear_profile()
+        if self.bidirectional_charging:
+            await self._clear_v2x_profile()
+        return cleared
 
     async def set_availability(self, state: bool = True, connector_id: int | None = 0):
         """Change availability."""

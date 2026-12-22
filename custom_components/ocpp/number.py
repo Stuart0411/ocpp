@@ -27,6 +27,7 @@ from homeassistant.util import slugify
 from .api import CentralSystem
 from .chargepoint import session_default_profile_id, session_profile_id
 from .const import (
+    CONF_BIDIRECTIONAL_CHARGING,
     CONF_NUM_CONNECTORS,
     CONF_CPID,
     CONF_CPIDS,
@@ -77,6 +78,7 @@ async def async_setup_entry(hass, entry, async_add_devices):
     for charger in entry.data[CONF_CPIDS]:
         cp_id_settings = list(charger.values())[0]
         cpid = cp_id_settings[CONF_CPID]
+        bidirectional = bool(cp_id_settings.get(CONF_BIDIRECTIONAL_CHARGING, False))
 
         charger_device_id = dr.async_get_device_id_by_identifier(
             hass, (DOMAIN, cpid), config_entry_id=entry.entry_id
@@ -150,9 +152,12 @@ async def async_setup_entry(hass, entry, async_add_devices):
                 )
                 ent_initial = max_cur
                 ent_max = max_cur
+                # A negative limit asks the charger to discharge the vehicle.
+                ent_min = -max_cur if bidirectional else desc.native_min_value
             else:
                 ent_initial = desc.initial_value
                 ent_max = desc.native_max_value
+                ent_min = desc.native_min_value
 
             uid_flat = ".".join([NUMBER_DOMAIN, DOMAIN, cpid, desc.key])
             fresh = ent_reg.async_get_entity_id(NUMBER_DOMAIN, DOMAIN, uid_flat) is None
@@ -166,7 +171,7 @@ async def async_setup_entry(hass, entry, async_add_devices):
                         name=desc.name,
                         icon=desc.icon,
                         initial_value=ent_initial,
-                        native_min_value=desc.native_min_value,
+                        native_min_value=ent_min,
                         native_max_value=ent_max,
                         native_step=desc.native_step,
                         native_unit_of_measurement=desc.native_unit_of_measurement,
@@ -203,6 +208,7 @@ async def async_setup_entry(hass, entry, async_add_devices):
                     connector_count,
                     max_cur,
                     charger_device_id=charger_device_id,
+                    bidirectional=bidirectional,
                 )
             )
 
@@ -432,6 +438,7 @@ class SessionCurrentLimitNumber(NumberEntity):
         connector_count: int,
         max_current: float,
         charger_device_id: str | None = None,
+        bidirectional: bool = False,
     ) -> None:
         """Initialize a connector-scoped session number."""
         self._hass = hass
@@ -439,6 +446,8 @@ class SessionCurrentLimitNumber(NumberEntity):
         self.cpid = cpid
         self.connector_id = connector_id
         self._attr_native_max_value = max_current
+        if bidirectional:
+            self._attr_native_min_value = -max_current
         self._attr_name = "Session Current Limit"
         if connector_count == 1:
             self._attr_unique_id = ".".join(
