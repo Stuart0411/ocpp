@@ -1124,8 +1124,9 @@ class ChargePoint(cp):
             charging_profile["charging_profile_purpose"] = (
                 ChargingProfilePurposeEnumType.tx_default_profile.value
             )
-        req: call.SetChargingProfile = call.SetChargingProfile(0, charging_profile)
-        resp: call_result.SetChargingProfile = await self.call(req)
+        resp: call_result.SetChargingProfile = await self._set_profile_once(
+            charging_profile
+        )
         if (
             resp.status != ChargingProfileStatusEnumType.accepted
             and discharging
@@ -1137,7 +1138,7 @@ class ChargePoint(cp):
             charging_profile["charging_profile_purpose"] = (
                 ChargingProfilePurposeEnumType.tx_default_profile.value
             )
-            resp = await self.call(call.SetChargingProfile(0, charging_profile))
+            resp = await self._set_profile_once(charging_profile)
         if resp.status != ChargingProfileStatusEnumType.accepted:
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
@@ -1149,6 +1150,23 @@ class ChargePoint(cp):
         if self.bidirectional_charging and not discharging:
             await self._clear_v2x_profile()
         return True
+
+    async def _set_profile_once(self, profile: dict) -> call_result.SetChargingProfile:
+        """Send a station profile; on DuplicateProfile clear that id and send it again."""
+        resp = await self.call(call.SetChargingProfile(0, profile))
+        info = resp.status_info
+        reason = (
+            info.get("reason_code")
+            if isinstance(info, dict)
+            else getattr(info, "reason_code", None)
+        )
+        if (
+            resp.status == ChargingProfileStatusEnumType.rejected
+            and reason == "DuplicateProfile"
+        ):
+            await self.call(call.ClearChargingProfile(charging_profile_id=profile["id"]))
+            resp = await self.call(call.SetChargingProfile(0, profile))
+        return resp
 
     def _schedule_period(self, value: float) -> dict:
         """Build one schedule period; a negative value asks the charger to discharge.
