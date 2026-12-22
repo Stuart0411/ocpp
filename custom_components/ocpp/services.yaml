@@ -21,7 +21,7 @@ set_charge_rate:
       # Field name as shown in UI
       name: Limit (A)
       # Description of the field
-      description: Maximum charge rate in Amps (optional)
+      description: Maximum charge rate in Amps (optional). A negative value discharges the vehicle (V2X) and needs the charger's bidirectional charging option.
       # Whether or not field is required (default = false)
       required: false
       # Advanced fields are only shown when the advanced mode is enabled for the user (default = false)
@@ -32,7 +32,7 @@ set_charge_rate:
       default: 32
     limit_watts:
       name: Limit (W)
-      description: Maximum charge rate in Watts (optional)
+      description: Maximum charge rate in Watts (optional). A negative value discharges the vehicle (V2X) and needs the charger's bidirectional charging option.
       required: false
       advanced: true
       example: 1500

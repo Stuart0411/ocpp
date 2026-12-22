@@ -1085,6 +1085,26 @@ class ChargePoint(cp):
             },
         )
 
+    def _station_discharge_fallback_request(
+        self, units_value: str, limit_value: float, stack_level: int
+    ) -> call.SetChargingProfile:
+        """Build a connector 0 TxDefaultProfile for chargers that refuse a negative ceiling."""
+        return call.SetChargingProfile(
+            connector_id=0,
+            cs_charging_profiles={
+                om.charging_profile_id: 1001,
+                om.stack_level: stack_level,
+                om.charging_profile_kind: ChargingProfileKindType.relative.value,
+                om.charging_profile_purpose: ChargingProfilePurposeType.tx_default_profile.value,
+                om.charging_schedule: {
+                    om.charging_rate_unit: units_value,
+                    om.charging_schedule_period: [
+                        {om.start_period: 0, om.limit: limit_value}
+                    ],
+                },
+            },
+        )
+
     def session_limit_check(self, connector_id: int) -> Callable[[], None]:
         """Capture the connection and transaction before a limit can queue."""
         connection = self._connection
@@ -1233,6 +1253,7 @@ class ChargePoint(cp):
                 raise HomeAssistantError(
                     "Smart charging is not supported by this charger"
                 )
+            self.check_discharge_allowed(limit_amps, limit_watts)
             units, limit, stack_level = await self._resolve_charge_rate(
                 limit_amps, limit_watts, conn_id
             )
@@ -1241,6 +1262,15 @@ class ChargePoint(cp):
             # here so preserving the charger's reason does not rely on it.
             resp = await self.call(req, suppress=False)
             status = resp.status
+            if status != ChargingProfileStatus.accepted and limit < 0:
+                # Some V2X chargers (Wallbox Quasar) refuse a negative
+                # ChargePointMaxProfile but take the same schedule as a
+                # TxDefaultProfile.
+                req = self._station_discharge_fallback_request(
+                    units, limit, stack_level
+                )
+                resp = await self.call(req, suppress=False)
+                status = resp.status
         except TimeoutError as ex:
             # The library's text carries the whole outgoing frame.
             raise HomeAssistantError(
@@ -1263,10 +1293,20 @@ class ChargePoint(cp):
                 translation_placeholders={
                     "message": f"ChargePointMaxProfile: {status}"
                     f"{self._stack_level_hint(stack_level, status)}"
+                    f"{' (negative limit: this charger may not support discharging via OCPP 1.6 profiles)' if limit < 0 else ''}"
                 },
             )
         self._note_accepted_stack_level(stack_level)
+        if self.bidirectional_charging and limit >= 0:
+            await self._clear_discharge_fallback()
         return True
+
+    async def _clear_discharge_fallback(self) -> None:
+        """Drop the TxDefaultProfile a negative limit left, so it cannot outlive a charge limit."""
+        try:
+            await self.call(call.ClearChargingProfile(id=1001))
+        except Exception as ex:
+            _LOGGER.debug("%s: clearing the discharge profile failed: %s", self.id, ex)
 
     async def set_charge_rate(
         self,

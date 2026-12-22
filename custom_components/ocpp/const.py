@@ -10,6 +10,7 @@ from ocpp.v16.enums import Measurand, UnitOfMeasure
 
 CONF_AUTH_LIST = "authorization_list"
 CONF_AUTH_STATUS = "authorization_status"
+CONF_BIDIRECTIONAL_CHARGING = "bidirectional_charging"
 CONF_CHARGE_POINT_MAX_PROFILE_ABSOLUTE = "charge_point_max_profile_absolute"
 CONF_CPI = "charge_point_identity"
 CONF_CPID = "cpid"
@@ -50,6 +51,7 @@ CONF_WEBSOCKET_PING_TRIES = "websocket_ping_tries"
 CONF_WEBSOCKET_PING_INTERVAL = "websocket_ping_interval"
 CONF_WEBSOCKET_PING_TIMEOUT = "websocket_ping_timeout"
 DATA_UPDATED = "ocpp_data_updated"
+DEFAULT_BIDIRECTIONAL_CHARGING = False
 DEFAULT_CHARGE_POINT_MAX_PROFILE_ABSOLUTE = False
 DEFAULT_CSID = "central"
 DEFAULT_CPID = "charger"
@@ -217,6 +219,9 @@ class ChargerSystemSettings:
     # Convert limits between amps and watts for three phases, whatever the
     # per-phase meter values show.
     three_phase_supply: bool = DEFAULT_THREE_PHASE_SUPPLY
+    # Allow negative limits, which ask the charger to discharge the vehicle
+    # (V2X). Negative amps/watts on 1.6 and 2.0.1, the V2X schedule fields on 2.1.
+    bidirectional_charging: bool = DEFAULT_BIDIRECTIONAL_CHARGING
     # Seconds to wait for the charger to answer a request.
     response_timeout: int = DEFAULT_RESPONSE_TIMEOUT
     # Password the charger must send with HTTP Basic authentication (OCPP
