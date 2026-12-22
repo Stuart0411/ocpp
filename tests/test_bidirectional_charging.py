@@ -64,7 +64,8 @@ async def test_refused_negative_ceiling_falls_back_to_a_default_profile(
     assert len(sent) == 2
     fallback = sent[1].cs_charging_profiles
     assert fallback[om.charging_profile_purpose] == "TxDefaultProfile"
-    assert fallback[om.charging_schedule][om.charging_schedule_period][0][om.limit] == -6
+    period = fallback[om.charging_schedule][om.charging_schedule_period][0]
+    assert period[om.limit] == -6
 
 
 @pytest.mark.asyncio

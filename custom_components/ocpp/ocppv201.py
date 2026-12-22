@@ -1221,7 +1221,9 @@ class ChargePoint(cp):
                 call.ClearChargingProfile(charging_profile_id=_V2X_PROFILE_ID)
             )
         except Exception as ex:
-            _LOGGER.debug("%s: clearing the discharge profile failed: %s", self.id, ex)
+            _LOGGER.debug(
+                "%s: clearing the discharge profile failed: %s", self.id, ex
+            )
 
     async def _clear_all_limits(self) -> bool:
         """Remove the station limit and any discharge profile."""

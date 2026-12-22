@@ -1248,12 +1248,12 @@ class ChargePoint(cp):
         conn_id only picks the connector whose measurements convert between
         amps and watts; the profile is always on connector 0.
         """
+        self.check_discharge_allowed(limit_amps, limit_watts)
         try:
             if not (int(self.supported_features or 0) & prof.SMART):
                 raise HomeAssistantError(
                     "Smart charging is not supported by this charger"
                 )
-            self.check_discharge_allowed(limit_amps, limit_watts)
             units, limit, stack_level = await self._resolve_charge_rate(
                 limit_amps, limit_watts, conn_id
             )
@@ -1306,7 +1306,9 @@ class ChargePoint(cp):
         try:
             await self.call(call.ClearChargingProfile(id=1001))
         except Exception as ex:
-            _LOGGER.debug("%s: clearing the discharge profile failed: %s", self.id, ex)
+            _LOGGER.debug(
+                "%s: clearing the discharge profile failed: %s", self.id, ex
+            )
 
     async def set_charge_rate(
         self,
