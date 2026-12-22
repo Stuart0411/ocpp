@@ -66,6 +66,8 @@ _LOGGER: logging.Logger = logging.getLogger(__package__)
 
 # Profile left on the charger by a negative (discharge) limit.
 _V2X_PROFILE_ID = 1001
+# Station profile ids to try when the charger says the usual one is a duplicate.
+_STATION_PROFILE_IDS = (1, 1000, 1002, 1003)
 
 # Inventory normally settles within a few seconds. Leave enough room for a
 # burst of events from every connector of a large station, without retaining
@@ -1106,7 +1108,7 @@ class ChargePoint(cp):
             charging_profile_kind = ChargingProfileKindEnumType.relative.value
 
         charging_profile: dict = {
-            "id": 1,
+            "id": getattr(self, "_station_profile_id", 1),
             "stack_level": 0,
             "charging_profile_purpose": ChargingProfilePurposeEnumType.charging_station_max_profile.value,
             "charging_profile_kind": charging_profile_kind,
@@ -1152,21 +1154,48 @@ class ChargePoint(cp):
         return True
 
     async def _set_profile_once(self, profile: dict) -> call_result.SetChargingProfile:
-        """Send a station profile; on DuplicateProfile clear that id and send it again."""
+        """Send a station profile, working around a charger that calls it a duplicate.
+
+        DuplicateProfile first clears that id and resends. If the charger still
+        refuses, other ids are tried and the one it takes is kept for later limits.
+        """
         resp = await self.call(call.SetChargingProfile(0, profile))
+        if not self._is_duplicate_profile(resp):
+            return resp
+        await self._clear_profile_id(profile["id"])
+        resp = await self.call(call.SetChargingProfile(0, profile))
+        if not self._is_duplicate_profile(resp) or profile["id"] == _V2X_PROFILE_ID:
+            return resp
+        for alternative in _STATION_PROFILE_IDS:
+            if alternative == profile["id"]:
+                continue
+            resp = await self.call(
+                call.SetChargingProfile(0, {**profile, "id": alternative})
+            )
+            if resp.status == ChargingProfileStatusEnumType.accepted:
+                self._station_profile_id = alternative
+                break
+        return resp
+
+    @staticmethod
+    def _is_duplicate_profile(resp: call_result.SetChargingProfile) -> bool:
         info = resp.status_info
         reason = (
             info.get("reason_code")
             if isinstance(info, dict)
             else getattr(info, "reason_code", None)
         )
-        if (
+        return (
             resp.status == ChargingProfileStatusEnumType.rejected
             and reason == "DuplicateProfile"
-        ):
-            await self.call(call.ClearChargingProfile(charging_profile_id=profile["id"]))
-            resp = await self.call(call.SetChargingProfile(0, profile))
-        return resp
+        )
+
+    async def _clear_profile_id(self, profile_id: int) -> None:
+        """Clear one profile by id, best effort."""
+        try:
+            await self.call(call.ClearChargingProfile(charging_profile_id=profile_id))
+        except Exception as ex:
+            _LOGGER.debug("%s: clearing profile %s failed: %s", self.id, profile_id, ex)
 
     def _schedule_period(self, value: float) -> dict:
         """Build one schedule period; a negative value asks the charger to discharge.

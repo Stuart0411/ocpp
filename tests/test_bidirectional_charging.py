@@ -181,3 +181,37 @@ async def test_duplicate_profile_is_cleared_and_resent(monkeypatch):
         "ClearChargingProfile",
         "SetChargingProfile",
     ]
+
+
+@pytest.mark.asyncio
+async def test_duplicate_profile_that_survives_a_clear_gets_a_new_id(monkeypatch):
+    """The Halo can keep refusing id 1; another id is tried and remembered."""
+    cp = _cp_v2x("2.1", bidirectional=False)
+    cp.settings.max_current = 32
+    cp.settings.charge_point_max_profile_absolute = False
+    sent = []
+
+    async def fake_inventory():
+        return None
+
+    async def fake_call(req, **_kwargs):
+        sent.append(req)
+        profile = getattr(req, "charging_profile", None)
+        if profile is not None and profile["id"] == 1:
+            return SimpleNamespace(
+                status=ChargingProfileStatusEnumType.rejected,
+                status_info={"reason_code": "DuplicateProfile"},
+            )
+        return SimpleNamespace(
+            status=ChargingProfileStatusEnumType.accepted, status_info=None
+        )
+
+    cp._inventory = None
+    monkeypatch.setattr(cp, "_get_inventory", fake_inventory)
+    monkeypatch.setattr(cp, "call", fake_call)
+
+    assert await cp.set_charge_rate(limit_amps=16) is True
+    assert cp._station_profile_id == 1000
+    sent.clear()
+    assert await cp.set_charge_rate(limit_amps=12) is True
+    assert [r.charging_profile["id"] for r in sent] == [1000]
